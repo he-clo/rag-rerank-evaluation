@@ -36,7 +36,7 @@ public class GetChunckAndEmbedding {
             List<Integer> pages,
             List<Integer> paragraphN,
             List<String> content,
-            Float[] vector
+            float[][] vectors
     ) {
     }
 
@@ -44,20 +44,17 @@ public class GetChunckAndEmbedding {
         ResolvedDoc doc = resolve(input, fileName);
         FileType type = doc.type();
         InputStream stream = doc.inputStream();
-        //paragraphN
         DocumentParser parser = parserFactory.getParser(type);
         Map<String, Object> document = parser.parse(stream, fileName);
 
-        //content
         DocumentSplit split = splitFactory.getSplit(type);
         List<String> chunk = split.split(document).chunks();
-        //限速
-        Float[] embedding = embeddFactory.getEmbedd(type).embedding(chunk);
-        //write;通过test方法写入，用户文档无价值
+        float[][] embedding = embeddFactory.getEmbedd(type).embedding(chunk);
+
         return new RepoResult(
                 fileName,
                 type,
-                List.of(),//不是所有文件都有页数
+                List.of(),
                 List.of(),
                 chunk,
                 embedding
@@ -89,4 +86,3 @@ public class GetChunckAndEmbedding {
 //    }
 
 }
-

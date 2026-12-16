@@ -4,6 +4,7 @@ import ai.djl.huggingface.tokenizers.Encoding;
 import ai.djl.huggingface.tokenizers.HuggingFaceTokenizer;
 import com.gb.rag.DocuSplit.DocumentSplit;
 import com.gb.rag.Enum.FileType;
+import com.gb.rag.util.TokenizerUtil;
 import org.apache.poi.ss.usermodel.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -39,14 +40,7 @@ public class XLSXSplit implements DocumentSplit {
         List<String> chunk = new ArrayList<>();
         List<String> stack=new ArrayList<>();
 
-        HuggingFaceTokenizer tokenizer=null;
-        try {
-            tokenizer = HuggingFaceTokenizer.newInstance(
-                    Paths.get("D:/IdeaProjects/RAG+Agent/src/main/resources/tokenizer")
-            );
-        } catch (IOException e) {
-            throw new RuntimeException("初始化 HuggingFaceTokenizer 失败", e);
-        }
+        HuggingFaceTokenizer tokenizer = TokenizerUtil.get();
 
         if(document.get("blocks") instanceof List<?> blocks){
             for(Object block:blocks) {

@@ -4,6 +4,7 @@ import ai.djl.huggingface.tokenizers.Encoding;
 import ai.djl.huggingface.tokenizers.HuggingFaceTokenizer;
 import com.gb.rag.DocuSplit.DocumentSplit;
 import com.gb.rag.Enum.FileType;
+import com.gb.rag.util.TokenizerUtil;
 import org.apache.tika.Tika;
 import org.apache.tika.metadata.Metadata;
 import org.springframework.beans.factory.annotation.Value;
@@ -31,14 +32,7 @@ public class PPTXSplit implements DocumentSplit {
     }
 
     private SplitResult getTextAndPage(Map<String, Object> document) {
-        HuggingFaceTokenizer tokenizer=null;
-        try {
-            tokenizer = HuggingFaceTokenizer.newInstance(
-                    Paths.get("D:/IdeaProjects/RAG+Agent/src/main/resources/tokenizer")
-            );
-        } catch (IOException e) {
-            throw new RuntimeException("初始化 HuggingFaceTokenizer 失败", e);
-        }
+        HuggingFaceTokenizer tokenizer = TokenizerUtil.get();
 
         if (!(document.get("blocks") instanceof List<?> blocks)) {
             return new SplitResult(List.of(),List.of(),List.of());

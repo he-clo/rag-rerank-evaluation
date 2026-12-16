@@ -7,6 +7,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.gb.rag.DocuSplit.DocumentSplit;
 import com.gb.rag.Enum.FileType;
+import com.gb.rag.util.TokenizerUtil;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -38,14 +39,7 @@ public class PDFSplit implements DocumentSplit {
     }
 
     private SplitResult getSplitResult(Map<String, Object> document) {
-        HuggingFaceTokenizer tokenizer=null;
-        try {
-            tokenizer = HuggingFaceTokenizer.newInstance(
-                    Paths.get("D:/IdeaProjects/RAG+Agent/src/main/resources/tokenizer")
-            );
-        } catch (IOException e) {
-            throw new RuntimeException("初始化 HuggingFaceTokenizer 失败", e);
-        }
+        HuggingFaceTokenizer tokenizer = TokenizerUtil.get();
         if (!(document.get("chunks") instanceof List<?> rawChunks)) {//java16新特性，模式匹配
             return new SplitResult(List.of(),List.of(),List.of());
         }

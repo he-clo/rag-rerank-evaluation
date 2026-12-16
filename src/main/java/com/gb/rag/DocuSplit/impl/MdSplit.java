@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.gb.rag.DocuParser.impl.MdParser;
 import com.gb.rag.DocuSplit.DocumentSplit;
 import com.gb.rag.Enum.FileType;
+import com.gb.rag.util.TokenizerUtil;
 import com.vladsch.flexmark.ext.tables.TablesExtension;
 import com.vladsch.flexmark.parser.Parser;
 import com.vladsch.flexmark.util.ast.Node;
@@ -46,14 +47,7 @@ public class MdSplit implements DocumentSplit {
     public boolean supports(FileType type) { return type==FileType.MARKDOWN;}
 
     public SplitResult getTextList(Map<String, Object> document) {
-        HuggingFaceTokenizer tokenizer=null;
-        try {
-            tokenizer = HuggingFaceTokenizer.newInstance(
-                    Paths.get("D:/IdeaProjects/RAG+Agent/src/main/resources/tokenizer")
-            );
-        } catch (IOException e) {
-            throw new RuntimeException("初始化 HuggingFaceTokenizer 失败", e);
-        }
+        HuggingFaceTokenizer tokenizer = TokenizerUtil.get();
 
         int pn=0;
         List<Integer> page=new ArrayList<>();

@@ -9,13 +9,12 @@ import com.gb.rag.DocuSplit.SplitFactory;
 import com.gb.rag.Enum.EmbedResult;
 import com.gb.rag.Enum.FileType;
 import com.gb.rag.Repository.KnowledgeStore;
+import com.gb.rag.Service.ChunkFilter;
 import com.gb.rag.Service.EmbeddingPipeline;
-import com.gb.rag.Service.GetChunckAndEmbedding;
 import com.gb.rag.Service.GetDocumentType;
 import com.gb.rag.Service.rerank;
+import com.gb.rag.util.HashUtil;
 import com.gb.rag.util.JwtUtil;
-import jakarta.annotation.PostConstruct;
-import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -30,14 +29,10 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.FutureTask;
 
 @RestController
 @RequestMapping("/test01")
 public class DocumentInputController {
-
-    @Autowired
-    GetChunckAndEmbedding getChunckAndEmbedding;
 
     @Autowired
     ParserFactory parserFactory;
@@ -52,13 +47,13 @@ public class DocumentInputController {
     EmbeddingPipeline embeddingPipeline;
 
     @Autowired
+    ChunkFilter chunkFilter;
+
+    @Autowired
     KnowledgeStore knowledgeStore;
 
     @Autowired
     rerank rerank;
-
-    @Autowired
-    private ChatModel chatModel;
 
     @PostMapping("/input")
     public Map<String, Object> getDocumentParser(@RequestParam MultipartFile file) {
@@ -123,34 +118,22 @@ public class DocumentInputController {
         }
     }
 
-    @PostConstruct
-    void init() {
-        embeddingPipeline.start();
-    }
-
     @PostMapping(path = "/embedding")
     public List<EmbedResult> getBlockingQueue(@RequestParam MultipartFile file) {
         try {
-            FutureTask<List<EmbedResult>> task = new FutureTask<>(() -> {
-                String fileName = file.getOriginalFilename();
-                try (InputStream inputStream = file.getInputStream()) {
-                    GetDocumentType.ParsePara documentType = getDocumentType.getDocumentType(inputStream, fileName);
-                    FileType type = documentType.type();
-                    ByteArrayInputStream byteArrayInputStream = documentType.inputStream();
+            String fileName = file.getOriginalFilename();
+            try (InputStream inputStream = file.getInputStream()) {
+                GetDocumentType.ParsePara documentType = getDocumentType.getDocumentType(inputStream, fileName);
+                FileType type = documentType.type();
+                ByteArrayInputStream byteArrayInputStream = documentType.inputStream();
 
-                    DocumentParser parser = parserFactory.getParser(type);
-                    Map<String, Object> document = parser.parse(byteArrayInputStream, fileName);
-                    DocumentSplit.SplitResult split = splitFactory.getSplit(type).split(document);
+                DocumentParser parser = parserFactory.getParser(type);
+                Map<String, Object> document = parser.parse(byteArrayInputStream, fileName);
+                DocumentSplit.SplitResult split = splitFactory.getSplit(type).split(document);
+                ChunkFilter.Filtered filtered = chunkFilter.filter(split.chunks(), split.pages(), split.paragraphN());
 
-
-                    embeddingPipeline.submit(split.chunks(), type);
-                    return embeddingPipeline.collect();
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
-                }
-            });
-            new Thread(task).start();
-            return task.get();          // 阻塞等待结果
+                return embeddingPipeline.process(filtered.chunks(), type);
+            }
         } catch (Exception e) {
             throw new RuntimeException("embedded文件失败", e);
         }
@@ -158,46 +141,30 @@ public class DocumentInputController {
 
 
     @PostMapping("/vectorStore")
-    public boolean vectorStore(@RequestParam MultipartFile file,@RequestParam Long userId) {
-        String fileName = file.getOriginalFilename();
-        record DocContext(
-                List<EmbedResult> result,
-                FileType fileType
-        ) {}
+    public boolean vectorStore(@RequestParam MultipartFile file, @RequestParam Long userId) {
         try {
-            FutureTask<DocContext> task = new FutureTask<>(() -> {
-                try (InputStream inputStream = file.getInputStream()) {
-                    GetDocumentType.ParsePara documentType = getDocumentType.getDocumentType(inputStream, fileName);
-                    FileType type = documentType.type();
-                    ByteArrayInputStream byteArrayInputStream = documentType.inputStream();
-
-                    DocumentParser parser = parserFactory.getParser(type);
-                    Map<String, Object> document = parser.parse(byteArrayInputStream, fileName);
-                    DocumentSplit.SplitResult split = splitFactory.getSplit(type).split(document);
-
-
-                    embeddingPipeline.submit(split.chunks(), type);
-                    //return embeddingPipeline.collect();
-                    DocContext docContext = new DocContext(
-                            embeddingPipeline.collect(),
-                            type
-                    );
-                    return docContext;
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
-                }
-            });
-            new Thread(task).start();
-            //return task.get();          // 阻塞等待结果
-            List<EmbedResult> result = (List<EmbedResult>) task.get().result;
-            FileType type=task.get().fileType;
-            boolean b=false;
-            for (EmbedResult embedResult : result) {
-               // b = knowledgeStore.saveDocument(fileName.substring(0,fileName.indexOf(".")), type, embedResult.getText(), embedResult.getVector());
-                b = knowledgeStore.saveDocument(userId,fileName.substring(0,fileName.lastIndexOf(".")) ,type, embedResult.getText(), embedResult.getVector());
-
+            String fileName = file.getOriginalFilename();
+            if (fileName == null || fileName.isBlank()) {
+                fileName = "document";
             }
-            return b;
+            byte[] fileBytes = file.getBytes();
+            GetDocumentType.ParsePara documentType = getDocumentType.getDocumentType(new ByteArrayInputStream(fileBytes), fileName);
+            FileType type = documentType.type();
+            ByteArrayInputStream byteArrayInputStream = documentType.inputStream();
+
+            DocumentParser parser = parserFactory.getParser(type);
+            Map<String, Object> document = parser.parse(byteArrayInputStream, fileName);
+            DocumentSplit.SplitResult split = splitFactory.getSplit(type).split(document);
+            ChunkFilter.Filtered filtered = chunkFilter.filter(split.chunks(), split.pages(), split.paragraphN());
+
+            List<EmbedResult> results = embeddingPipeline.process(filtered.chunks(), type);
+            String docName = fileName;
+            int dot = fileName.lastIndexOf('.');
+            if (dot > 0) {
+                docName = fileName.substring(0, dot);
+            }
+            String docId = docName + "_" + HashUtil.shortSha256(fileBytes, 12);
+            return knowledgeStore.saveDocument(userId, docId, type, results, filtered.pages(), filtered.paragraphN());
         } catch (Exception e) {
             throw new RuntimeException("embedded文件失败", e);
         }
@@ -211,7 +178,8 @@ public class DocumentInputController {
 
     @PostMapping("/reranker")
     public List<ResultRow> reranker(@RequestParam String input, @RequestParam String token) throws IOException {//token指的是jwt令牌
-        String Newquestion =rerank.requestion(input);
+        //String Newquestion =rerank.requestion(input);
+        String Newquestion=input;  //省钱
         List<SearchResult> fellback= null;
         try {
             fellback = rerank.get50(Newquestion,token);
@@ -222,42 +190,18 @@ public class DocumentInputController {
     }
 
     @PostMapping("/ragResult")
-    public List<ResultRow> ragResult(@RequestParam MultipartFile file,@RequestParam String input,@RequestParam String token){
+    public List<ResultRow> ragResult(@RequestParam(required = false) MultipartFile file, @RequestParam String input, @RequestParam String token) throws IOException {
+        String newQuestion = rerank.requestion(input);
+        List<SearchResult> fallback;
         try {
-            String fileName = file.getOriginalFilename();
-            try (InputStream inputStream = file.getInputStream()) {
-//                byte[] stream=file.getBytes();
-//                ByteArrayInputStream byteArrayInputStream = new ByteArrayInputStream(stream);
-                GetDocumentType.ParsePara documentType = getDocumentType.getDocumentType(inputStream, fileName);
-                FileType type = documentType.type();
-                ByteArrayInputStream byteArrayInputStream = documentType.inputStream();
-
-                DocumentParser parser = parserFactory.getParser(type);
-                Map<String, Object> document = parser.parse(byteArrayInputStream, fileName);
-                DocumentSplit.SplitResult split = splitFactory.getSplit(type).split(document);
-
-
-                String Newquestion =rerank.requestion(input);
-                List<SearchResult> fellback= null;
-                try {
-                    fellback = rerank.get50(Newquestion,token);
-                } catch (SQLException e) {
-                    throw new RuntimeException(e);
-                }
-                List<ResultRow> rerank1 = rerank.rerank(fellback, Newquestion);
-
-                List<ResultRow> listRow=new ArrayList<>();
-                for (ResultRow rank:rerank1){
-                    List<Integer> pages = split.pages();
-                    List<Integer> paragraphN = split.paragraphN();
-                    ResultRow resultRow = new ResultRow(rank.getSubscribe(), rank.getScore(), rank.getRankNum(), rank.getId(), rank.getDocId(), rank.getChunkIndex(), rank.getContent(), pages.get(rank.getId().intValue()-1), paragraphN.get(rank.getId().intValue()-1),fileName);
-                    listRow.add(resultRow);
-                }
-                return listRow;
-            }
-        } catch (IOException e) {
-            throw new RuntimeException("切分上传文件失败", e);
+            fallback = rerank.get50(newQuestion, token);
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
         }
+        List<ResultRow> ranked = rerank.rerank(fallback, newQuestion);
+        for (ResultRow row : ranked) {
+            row.setFileName(row.getDocId());
+        }
+        return ranked;
     }
 }
-

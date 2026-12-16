@@ -2,7 +2,7 @@ package com.gb.rag.Service;
 
 import com.gb.rag.DTO.ResultRow;
 import com.gb.rag.DTO.SearchResult;
-import com.gb.rag.DocuEmbedd.impl.DocxEmbedd;
+import com.gb.rag.DocuEmbedd.DocumentEmbedd;
 import com.gb.rag.Enum.EmbedResult;
 import com.gb.rag.Enum.FileType;
 import com.gb.rag.util.JwtUtil;
@@ -39,13 +39,13 @@ public class rerank {
     ChatClient chatClient;
 
     @Autowired
-    DocxEmbedd embedd;
+    DocumentEmbedd embedd;
 
-    @Value("${ollama.base-url}")
-    String baseUrl;
+    @Autowired
+    RestTemplate restTemplate;
 
-    @Value("${ollama.model.reranker}")
-    String rerankerModel;
+    @Value("${rerank.url:http://localhost:8000/api/rerank}")
+    String rerankUrl;
 
     @Value("${Variable}")
     private Double q;
@@ -62,8 +62,14 @@ public class rerank {
 
     public List<SearchResult> get50(String question,String token) throws SQLException {
         Claims claims = JwtUtil.parseToken(token);
-        Integer userId = (Integer) claims.get("userId");
-        String tableName="kb_tenant_"+userId;
+        Object userIdClaim = claims.get("userId");
+        if (userIdClaim == null) {
+            throw new IllegalArgumentException("token 缺少 userId");
+        }
+        long userId = userIdClaim instanceof Number number
+                ? number.longValue()
+                : Long.parseLong(String.valueOf(userIdClaim));
+        String tableName = "kb_tenant_" + userId;
         String sql = String.format(
                 "SELECT * FROM %s ORDER BY embedding <=> ?::vector LIMIT 50",
                 tableName
@@ -71,7 +77,8 @@ public class rerank {
         List<SearchResult> results;
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
-            Float[] embeddingVector = embedd.embedding(List.of(question));
+            float[][] vectors = embedd.embedding(List.of(question));
+            float[] embeddingVector = vectors.length > 0 ? vectors[0] : new float[0];
             //ps.setObject(1, toStr(embeddingVector));   // 向量参数绑定
 
             PGobject vector = new PGobject();
@@ -91,6 +98,10 @@ public class rerank {
                     r.setDocType(fileType);
                     r.setChunkIndex(rs.getInt("chunk_index"));
                     r.setContent(rs.getString("content"));
+                    Object pageObj = rs.getObject("page");
+                    r.setPage(pageObj instanceof Number pageNumber ? pageNumber.intValue() : null);
+                    Object paraObj = rs.getObject("para_n");
+                    r.setParaN(paraObj instanceof Number paraNumber ? paraNumber.intValue() : null);
 //                    float[] vec = (float[]) rs.getObject("embedding");
                     PGobject pgObject = (PGobject) rs.getObject("embedding");  // ✅ 取成 PGobject
                     String value = pgObject.getValue();                         // "[0.1,0.2,0.3,...]"
@@ -112,8 +123,6 @@ public class rerank {
 
     public List<ResultRow> rerank(List<SearchResult> results,String requestion) throws IOException {
 
-        RestTemplate restTemplate = new RestTemplate();
-
         // 构造请求体
         Map<String, Object> body = new HashMap<>();
         body.put("query", requestion);
@@ -130,8 +139,7 @@ public class rerank {
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(body, headers);
 
         // 发送 POST 请求到 FastAPI 服务
-        String url = "http://localhost:8000/api/rerank";
-        ResponseEntity<Map> response = restTemplate.postForEntity(url, entity, Map.class);
+        ResponseEntity<Map> response = restTemplate.postForEntity(rerankUrl, entity, Map.class);
 
         // 解析返回的 scores
         Map<String, Object> responseBody = response.getBody();
@@ -202,6 +210,8 @@ public class rerank {
                 .limit(10)
                 .map(i -> {
                     SearchResult sr = results.get(i);          // ← 取回对应原始记录
+                    int page = sr.getPage() == null ? 0 : sr.getPage();
+                    int paraN = sr.getParaN() == null ? 0 : sr.getParaN();
                     return new ResultRow(
                             i,                                  // 下标
                             vecNorm[i] * q + bm25Norm[i] * (1 - q),
@@ -209,7 +219,10 @@ public class rerank {
                             sr.getId(),                         // ★ 数据库主键
                             sr.getDocId(),                      // ★ 文档标识
                             sr.getChunkIndex(),                 // ★ chunk 序号
-                            sr.getContent()                     // ★ 内容
+                            sr.getContent(),                    // ★ 内容
+                            page,
+                            paraN,
+                            sr.getDocId()
                     );
                 })
                 .collect(Collectors.toList());
@@ -297,7 +310,7 @@ public double IDF(String word,List<String> documents){
         return out;
     }
 
-    public StringBuilder toStr(Float[] vec) throws SQLException {
+    public StringBuilder toStr(float[] vec) throws SQLException {
 
         StringBuilder sb = new StringBuilder("[");
         for (int i = 0; i < vec.length; i++) {

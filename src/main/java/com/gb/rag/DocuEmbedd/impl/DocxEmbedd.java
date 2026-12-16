@@ -1,12 +1,10 @@
 package com.gb.rag.DocuEmbedd.impl;
 
 import com.gb.rag.DocuEmbedd.DocumentEmbedd;
-import com.gb.rag.Enum.EmbedResult;
-import com.gb.rag.Enum.EmbedTask;
 import com.gb.rag.Enum.FileType;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -16,113 +14,117 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.BlockingQueue;
 
 @Component
-//需要切的
+@ConditionalOnProperty(name = "embedding.provider", havingValue = "gpu", matchIfMissing = true)
 @Slf4j
 public class DocxEmbedd implements DocumentEmbedd {
 
-    @Autowired
-    BlockingQueue<EmbedTask> inputQueue;
-    @Autowired
-    BlockingQueue<EmbedResult> outputQueue;
+    @Value("${embedding.service.url:http://192.168.0.132:8000/api/embed}")
+    private String embedUrl;
 
-    @Value("${ollama.base-url}")
-    private String baseUrl;
+    @Value("${embedding.service.batch-size:32}")
+    private int requestBatchSize;
 
-    @Value("${ollama.model.embed}")
-    private String embedModel;
+    private final RestTemplate restTemplate;
 
-    @Value("${ollama.timeout-ms}")
-    private int timeoutMs;
+    public DocxEmbedd(RestTemplate restTemplate) {
+        this.restTemplate = restTemplate;
+    }
 
-    @Autowired
-    private RestTemplate restTemplate;
+    @Override
+    public float[][] embedding(List<String> chunks) throws InterruptedException {
+        if (chunks == null || chunks.isEmpty()) {
+            return new float[0][];
+        }
 
+        int batchSize = Math.max(1, Math.min(requestBatchSize, 512));
+        List<float[]> allVectors = new ArrayList<>(chunks.size());
+        int expectedDim = -1;
 
-    public float[] embedBatch(List<String> texts) {
-        String url = baseUrl + "/api/embed";  // ← 注意：embed，不是 embeddings
+        for (int start = 0; start < chunks.size(); start += batchSize) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new InterruptedException("embedding interrupted");
+            }
+            int end = Math.min(start + batchSize, chunks.size());
+            List<String> batch = chunks.subList(start, end);
+            List<float[]> batchVectors = embedBatch(batch);
+            if (batchVectors.size() != batch.size()) {
+                throw new IllegalStateException("GPU embedding 返回数量不一致: texts=" + batch.size()
+                        + ", vectors=" + batchVectors.size());
+            }
+            for (float[] vector : batchVectors) {
+                if (vector.length == 0) {
+                    throw new IllegalStateException("GPU embedding 返回空向量");
+                }
+                if (expectedDim == -1) {
+                    expectedDim = vector.length;
+                } else if (vector.length != expectedDim) {
+                    throw new IllegalStateException("GPU embedding 向量维度不一致: expected=" + expectedDim
+                            + ", actual=" + vector.length);
+                }
+                allVectors.add(vector);
+            }
+            log.debug("GPU embedding 进度: {}/{}", end, chunks.size());
+        }
 
-        // 请求体：input 传数组
-        Map<String, Object> body = Map.of(
-                "model", embedModel,
-                "input", texts           // ← input 是数组，一次传多条
-        );
+        log.info("GPU embedding 完成: chunks={}, dim={}, batchSize={}", chunks.size(), expectedDim, batchSize);
+        return allVectors.toArray(new float[0][]);
+    }
+
+    private List<float[]> embedBatch(List<String> batch) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("texts", batch);
+        body.put("batch_size", batch.size());
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(body, headers);
 
         try {
-            ResponseEntity<Map> response =
-                    restTemplate.postForEntity(url, entity, Map.class);
-
-            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
-                // /api/embed 返回的是 "embeddings"（复数数组），不是 "embedding"
-                List<List<Number>> embeddings =
-                        (List<List<Number>>) response.getBody().get("embeddings");
-
-                // 顺序与输入一一对应
-                float[] result = new float[embeddings.size()];
-                for (List<Number> emb : embeddings) {
-                    float[] vec = new float[emb.size()];
-                    for (int i = 0; i < emb.size(); i++) {
-                        vec[i] = emb.get(i).floatValue();
-                    }
-                    result=vec;
-                }
-                return result;
+            ResponseEntity<Map> response = restTemplate.postForEntity(embedUrl, entity, Map.class);
+            Map<?, ?> responseBody = response.getBody();
+            if (!response.getStatusCode().is2xxSuccessful() || responseBody == null) {
+                throw new IllegalStateException("GPU embedding 返回空响应: " + response.getStatusCode());
             }
+
+            Object rawVectors = responseBody.get("vectors");
+            if (!(rawVectors instanceof List<?> vectorList)) {
+                throw new IllegalStateException("GPU embedding 响应缺少 vectors 字段");
+            }
+            Number dim = responseBody.get("dim") instanceof Number number ? number : null;
+
+            List<float[]> result = new ArrayList<>(vectorList.size());
+            for (Object item : vectorList) {
+                if (!(item instanceof List<?> values)) {
+                    throw new IllegalStateException("GPU embedding vectors 格式错误");
+                }
+                float[] vector = new float[values.size()];
+                for (int i = 0; i < values.size(); i++) {
+                    Object value = values.get(i);
+                    if (!(value instanceof Number number)) {
+                        throw new IllegalStateException("GPU embedding 向量元素不是数字");
+                    }
+                    vector[i] = number.floatValue();
+                }
+                if (dim != null && vector.length != dim.intValue()) {
+                    throw new IllegalStateException("GPU embedding 向量维度与 dim 不一致: dim="
+                            + dim.intValue() + ", vector=" + vector.length);
+                }
+                result.add(vector);
+            }
+            return result;
         } catch (RestClientException e) {
-            // 打日志，别吞
-            log.error("Ollama embed 调用失败, model={}, size={}", embedModel, texts.size(), e);
-            throw e;  // 要么抛出，要么返回 Optional，别静默返回空
+            log.error("GPU embedding 调用失败, url={}, size={}", embedUrl, batch.size(), e);
+            throw new IllegalStateException("GPU embedding 调用失败: " + e.getMessage(), e);
         }
-
-        return new float[0];
-    }
-
-    //差速齿轮实现方法：1.Semaphore + 定时释放令牌（推荐）
-    //2.Guava RateLimiter（更简洁）
-    //3.在队列外面套一层限流
-    @Override
-    public Float[] embedding(List<String> chunk) throws InterruptedException {
-//        RateLimiter limiter = RateLimiter.create(50.0);
-////            方法	队列满了怎么办	返回值	什么时候用
-////            add(e)	抛 IllegalStateException	boolean（成功返回 true）	几乎不用，太暴力
-////            put(e)	阻塞等待，直到有空位	void	生产者场景首选
-////            offer(e)	立即返回 false	boolean	不想阻塞、自己处理失败
-////            offer(e, 3, TimeUnit.SECONDS)	等 3 秒，还满就返回 false	boolean	想超时兜底
-//            limiter.acquire();  // 自动限速，拿不到令牌就等
-//            // 处理逻辑
-//            while(!chunk.isEmpty()) {
-//                for(String text:chunk){
-//                    inputQueue.put(text);
-//                }
-//            }
-        float[] floats = embedBatch(chunk);
-        Float[] aFloat = toFloat(floats);
-        return aFloat;
-    }
-
-
-    public Float[] toFloat(float[] floats){
-        int len=floats.length;
-        Float[] result=new Float[len];
-        int i=0;
-        for(float f:floats){
-            result[i]=f;
-            i++;
-        }
-        return result;
     }
 
     @Override
     public boolean supports(FileType type) {
-        return type == FileType.DOCX || type == FileType.HTML ||type == FileType.MARKDOWN || type == FileType.PDF || type == FileType.PPTX ||type == FileType.RST || type == FileType.TXT || type == FileType.XLSX;
+        return true;
     }
 }

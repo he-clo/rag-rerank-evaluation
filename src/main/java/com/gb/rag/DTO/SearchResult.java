@@ -15,5 +15,7 @@ public class SearchResult {
     private Integer chunkIndex;
     private String content;
     private float[] embedding;
+    private Integer page;
+    private Integer paraN;
     private Timestamp createdAt;
 }

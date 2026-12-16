@@ -8,6 +8,7 @@ import ai.djl.huggingface.tokenizers.Encoding;
 import ai.djl.huggingface.tokenizers.HuggingFaceTokenizer;
 import com.gb.rag.DocuSplit.DocumentSplit;
 import com.gb.rag.Enum.FileType;
+import com.gb.rag.util.TokenizerUtil;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -78,9 +79,7 @@ public class DocxSplit implements DocumentSplit {
 
     public SplitResult geneChunkByToken(SplitResult splitResult, int chunkSize, int overflow) throws IOException {
 // ✅ 用 Paths.get() 传 Path，不走字符串校验
-        HuggingFaceTokenizer tokenizer = HuggingFaceTokenizer.newInstance(
-                Paths.get("D:/IdeaProjects/RAG+Agent/src/main/resources/tokenizer")
-        );
+        HuggingFaceTokenizer tokenizer = TokenizerUtil.get();
 
 
         List<String> newChunks = new ArrayList<>();

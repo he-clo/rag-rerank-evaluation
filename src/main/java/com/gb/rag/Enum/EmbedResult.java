@@ -8,9 +8,11 @@ import lombok.Setter;
 @Setter
 public class EmbedResult {
     public final String text;
-    public final Float[] vector;
+    public final float[] vector;
     public static final EmbedResult POISON_PILL = new EmbedResult(null, null);
-    public EmbedResult(String text, Float[] vector) {
-        this.text = text; this.vector = vector;
+
+    public EmbedResult(String text, float[] vector) {
+        this.text = text;
+        this.vector = vector;
     }
 }

@@ -7,6 +7,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.gb.rag.DocuSplit.DocumentSplit;
 import com.gb.rag.Enum.FileType;
+import com.gb.rag.util.TokenizerUtil;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -80,14 +81,7 @@ literal_block                  1     1.18%          流程图，没有解析好�
     }
 
     private SplitResult splitChunk(Map map) {
-        HuggingFaceTokenizer tokenizer = null;
-        try {
-            tokenizer = HuggingFaceTokenizer.newInstance(
-                    Paths.get("D:/IdeaProjects/RAG+Agent/src/main/resources/tokenizer")
-            );
-        } catch (IOException e) {
-            throw new RuntimeException("初始化 HuggingFaceTokenizer 失败", e);
-        }
+        HuggingFaceTokenizer tokenizer = TokenizerUtil.get();
         List<Integer> page = new ArrayList<>();
         List<Integer> paragraph = new ArrayList<>();
         List<String> chunk = new ArrayList<>();

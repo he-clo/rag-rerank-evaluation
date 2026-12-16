@@ -25,15 +25,32 @@ server:
     max-swallow-size: 300MB
 
 embedding:
+  provider: ${EMBEDDING_PROVIDER:gpu}
   batch-size: 240
   overflow: 36
+  filter:
+    enabled: ${EMBEDDING_FILTER_ENABLED:true}
+    min-chars: ${EMBEDDING_FILTER_MIN_CHARS:20}
+  service:
+    url: ${EMBEDDING_URL:http://192.168.0.132:8000/api/embed}
+    batch-size: 32
 
 ollama:
-  batch-size: 32
-  base-url: http://192.168.0.101:11434
+  base-url: ${OLLAMA_BASE_URL:http://192.168.0.101:11434}
   model:
-    embed: bge-m3:latest
-    reranker: hans-tech/bge-reranker-v2-m3:260522
-  timeout-ms: 300
+    embed: ${OLLAMA_EMBED_MODEL:bge-m3:latest}
+  batch-size: 32
+
+rerank:
+  url: ${RERANK_URL:http://localhost:8000/api/rerank}
+
+pdf:
+  python: ${PDF_PYTHON:python}
+  script: ${PDF_SCRIPT:classpath:static/pdfReader.py}
+  timeout-ms: 120000
+
+http:
+  connect-timeout-ms: 5000
+  read-timeout-ms: 120000
 
 Variable: 0.3

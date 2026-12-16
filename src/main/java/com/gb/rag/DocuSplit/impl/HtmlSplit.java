@@ -5,6 +5,7 @@ import ai.djl.huggingface.tokenizers.Encoding;
 import ai.djl.huggingface.tokenizers.HuggingFaceTokenizer;
 import com.gb.rag.DocuSplit.DocumentSplit;
 import com.gb.rag.Enum.FileType;
+import com.gb.rag.util.TokenizerUtil;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.springframework.beans.factory.annotation.Value;
@@ -56,9 +57,7 @@ public class HtmlSplit implements DocumentSplit {
     }
 
     public SplitResult geneChunkByToken(String text, int chunkSize, int overflow) throws IOException {
-    HuggingFaceTokenizer tokenizer = HuggingFaceTokenizer.newInstance(
-            Paths.get("D:/IdeaProjects/RAG+Agent/src/main/resources/tokenizer")
-    );
+    HuggingFaceTokenizer tokenizer = TokenizerUtil.get();
 
 
     List<String> newChunks = new ArrayList<>();
